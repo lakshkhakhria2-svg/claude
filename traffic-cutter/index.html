@@ -3985,9 +3985,8 @@ gl_Position = projectionMatrix * mvPosition;`;
     if (fp) {   // driver's eye: in the seat, looking where the vehicle points
       const yaw = p.yaw + (p.landSpin || 0), fx = -Math.sin(yaw), fz = -Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw), e = cockpitEye(ud);
       const ey = p.y + morphY + (onAir ? p.alt || 0 : 0) + e.y;
-      camera.position.set(p.x + fx * -e.z + rx * e.x, ey + (Math.random() - 0.5) * shake * 0.3, fz * -e.z + rz * e.x);
-      camera.lookAt(camera.position.x + fx * 30, ey - 0.8 + (onAir ? (p.vAlt || 0) * 0.6 : 0) - (onSnow ? 5 : 0), camera.position.z + fz * 30);
-      camera.rotateZ(clamp(-p.vx * (ud.bike || ud.plane || ud.ski ? 0.05 : 0.008), -0.45, 0.45));   // lean with the turn
+      fpCamera(p.x + fx * -e.z + rx * e.x, ey, fz * -e.z + rz * e.x, fx, fz, p.vx, -p.v, p.steer, dt, ud, (onAir ? -(p.vAlt || 0) * 0.6 : 0) + (onSnow ? 5 : 0));
+      camera.fov += (baseFov + 4 + speedT * 6 + (p.boosting ? 4 : 0) - camera.fov) * Math.min(1, dt * 3); camera.updateProjectionMatrix();   // a calmer speed zoom from inside
     }
     placeCockpit(fp, ud, p.steer, Math.hypot(p.v, p.vx) / MPS, scene);
     if (wastedT >= 0) { const k = Math.min(1, wastedT / 2.5); camera.rotateZ(0.13 * k * k); camera.fov += (baseFov - 14 * k - camera.fov) * 0.1; camera.updateProjectionMatrix(); }
@@ -4060,18 +4059,19 @@ gl_Position = projectionMatrix * mvPosition;`;
     const add = (geo, m, x, y, z, rx = 0, ry = 0, rz = 0, par = cockpit) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.rotation.set(rx, ry, rz); par.add(o); return o; };
     const gauge = (x, y, z, r, tilt) => add(new THREE.CircleGeometry(r, 28), new THREE.MeshBasicMaterial({ map: gaugeTex }), x, y, z, tilt);
     if (kind === 'car') {
-      add(new THREE.BoxGeometry(2.6, 0.34, 0.6), dark, 0.38, -0.46, -0.72);                 // dashboard, its top edge just under your eye line
-      add(new THREE.BoxGeometry(2.6, 0.04, 0.5), trim, 0.38, -0.29, -0.8, 0.12);             // the dash top
-      add(new THREE.BoxGeometry(0.5, 0.12, 0.22), dark, 0, -0.25, -0.6, -0.25);              // binnacle over the gauges
-      cockpitGauge = gauge(0, -0.33, -0.66, 0.085, -0.25);
-      add(new THREE.CircleGeometry(0.06, 20), mat(0x0c0e12), 0.17, -0.33, -0.659, -0.25);
+      add(new THREE.BoxGeometry(2.6, 0.34, 0.6), dark, 0.38, -0.54, -0.72);                 // dashboard, its top edge just under your eye line
+      add(new THREE.BoxGeometry(2.6, 0.04, 0.5), trim, 0.38, -0.37, -0.8, 0.12);             // the dash top
+      add(new THREE.BoxGeometry(0.5, 0.12, 0.22), dark, 0, -0.33, -0.6, -0.25);              // binnacle over the gauges
+      cockpitGauge = gauge(0, -0.4, -0.66, 0.08, -0.25);
+      add(new THREE.CircleGeometry(0.06, 20), mat(0x0c0e12), 0.17, -0.4, -0.659, -0.25);
       add(new THREE.BoxGeometry(0.34, 0.42, 0.5), trim, 0.42, -0.58, -0.36);                 // centre console
-      add(new THREE.BoxGeometry(0.24, 0.13, 0.02), mat(0x29d3ff, { emissive: 0x1a6a8a, emissiveIntensity: 1 }), 0.42, -0.4, -0.66, -0.3);   // the radio
-      for (const s of [-1, 1]) add(new THREE.BoxGeometry(0.08, 1.0, 0.08), dark, 0.38 + s * 1.05, 0.05, -0.78, 0.3, 0, -s * 0.34);   // A-pillars
-      add(new THREE.BoxGeometry(2.5, 0.1, 0.55), dark, 0.38, 0.46, -0.3);                    // the roof lining
-      add(new THREE.BoxGeometry(0.26, 0.07, 0.03), trim, 0.38, 0.34, -0.62);                 // rear-view mirror
-      cockpitWheel = new THREE.Group(); cockpitWheel.position.set(0, -0.3, -0.48); cockpitWheel.rotation.x = 0.35; cockpit.add(cockpitWheel);
-      add(new THREE.TorusGeometry(0.17, 0.024, 10, 32), dark, 0, 0, 0, 0, 0, 0, cockpitWheel);
+      add(new THREE.BoxGeometry(0.24, 0.13, 0.02), mat(0x29d3ff, { emissive: 0x1a6a8a, emissiveIntensity: 1 }), 0.42, -0.47, -0.66, -0.3);   // the radio
+      for (const s of [-1, 1]) add(new THREE.BoxGeometry(0.045, 1.1, 0.045), dark, 0.38 + s * 1.22, 0.08, -0.85, 0.45, 0, -s * 0.42);   // A-pillars, thin and raked
+      add(new THREE.BoxGeometry(2.0, 0.05, 1.8), body, 0.38, -0.66, -1.75, 0.06);   // the bonnet line ahead of the dash
+      add(new THREE.BoxGeometry(2.5, 0.1, 0.55), dark, 0.38, 0.5, -0.22);                    // the roof lining
+      add(new THREE.BoxGeometry(0.2, 0.055, 0.025), trim, 0.38, 0.4, -0.66); add(new THREE.PlaneGeometry(0.18, 0.04), mat(0xb8c6d4, { metalness: 0.9, roughness: 0.1 }), 0.38, 0.4, -0.672, 0, Math.PI);   // rear-view mirror
+      cockpitWheel = new THREE.Group(); cockpitWheel.position.set(0, -0.4, -0.5); cockpitWheel.rotation.x = 0.4; cockpit.add(cockpitWheel);
+      add(new THREE.TorusGeometry(0.15, 0.022, 10, 32), dark, 0, 0, 0, 0, 0, 0, cockpitWheel);
       for (const a of [0, 2.1, -2.1]) add(new THREE.BoxGeometry(0.03, 0.17, 0.02), trim, Math.sin(a) * 0.09, -Math.cos(a) * 0.09, 0, 0, 0, a, cockpitWheel);
       add(new THREE.CylinderGeometry(0.05, 0.05, 0.04, 16).rotateX(Math.PI / 2), trim, 0, 0, 0, 0, 0, 0, cockpitWheel);
     } else if (kind === 'bike') {
@@ -4109,9 +4109,28 @@ gl_Position = projectionMatrix * mvPosition;`;
     const cs = CAR_SPECS[ud.id] || {};
     return { x: -0.38, y: cs.h ? 0.31 + cs.h + (cs.cabH || 0.5) * 0.62 : 1.15, z: (cs.cabZ || 0) + 0.05 };
   }
+  // the driver's view: look where you're actually going (blended with the nose), smoothly, and a touch into the turn
+  let fpDir = null;
+  function fpCamera(x, y, z, fx, fz, vx, vz, steer, dt, ud, lookDown) {
+    const sp = Math.hypot(vx, vz);
+    let tx = fx, tz = fz;
+    if (sp > 3) { const k = ud.plane ? 0.3 : 0.65; tx = fx * (1 - k) + vx / sp * k; tz = fz * (1 - k) + vz / sp * k; }
+    const rx = -fz, rz = fx, look = steer * (ud.plane ? 0.04 : 0.12);   // glance into the corner
+    tx += rx * look; tz += rz * look;
+    const l = Math.hypot(tx, tz) || 1; tx /= l; tz /= l;
+    if (!fpDir) fpDir = { x: tx, z: tz };
+    const a = 1 - Math.exp(-dt * 7);
+    fpDir.x += (tx - fpDir.x) * a; fpDir.z += (tz - fpDir.z) * a;
+    const n = Math.hypot(fpDir.x, fpDir.z) || 1;
+    camera.position.set(x, y + Math.sin(time * 9) * Math.min(0.012, sp * 0.0003), z);   // a faint road rumble, no jitter
+    camera.lookAt(x + fpDir.x / n * 30, y - 0.9 - (lookDown || 0), z + fpDir.z / n * 30);
+    if (ud.bike || ud.plane || ud.ski) camera.rotateZ(clamp(-steer * 0.16 * Math.min(1, sp / 20), -0.25, 0.25));   // only things that lean, lean
+  }
   function placeCockpit(on, ud, steer, mph, target) {
+    if (!on) fpDir = null;
     const kind = !on ? '' : ud.plane ? 'plane' : ud.ski ? '' : ud.bike ? 'bike' : ud.boat ? 'boat' : 'car';
     cockpit.visible = !!kind;
+    if (ud.body) ud.body.visible = !kind;   // you're inside it: the cockpit stands in for the bodywork
     if (!kind) return;
     const col = save.color;
     if (kind !== cockpitKind || cockpit.userData.col !== col) { buildCockpit(kind, col); cockpit.userData.col = col; }
@@ -4647,7 +4666,7 @@ gl_Position = projectionMatrix * mvPosition;`;
     ud.glassList.forEach(o => o.visible = !fp); if (ud.rider) ud.rider.visible = !fp;
     if (fp) {
       const e = cockpitEye(ud), rx = Math.cos(p.yaw), rz = -Math.sin(p.yaw);
-      camera.position.set(p.x + fx * -e.z + rx * e.x, p.y + e.y, p.z + fz * -e.z + rz * e.x); camera.lookAt(camera.position.x + fx * 30, p.y + e.y - 0.8, camera.position.z + fz * 30);
+      fpCamera(p.x + fx * -e.z + rx * e.x, p.y + e.y, p.z + fz * -e.z + rz * e.x, fx, fz, p.vx, p.vz, p.steer, realDt, ud, 0);
     } else {
       const inG = FR.garages.some(G => p.x > G.x0 - 2 && p.x < G.x1 + 2 && p.z > G.z0 - 2 && p.z < G.z1 + 2);   // tuck the camera in under the decks
       const back = inG ? 5.2 : 7.5 + Math.min(3, sp * 0.06), tPos = new THREE.Vector3(p.x - cfx * back, p.y + (inG ? 2.0 : 3.1 + Math.min(1.2, sp * 0.02)), p.z - cfz * back);
@@ -4658,7 +4677,7 @@ gl_Position = projectionMatrix * mvPosition;`;
       camera.lookAt(p.x + cfx * 4, p.y + 1, p.z + cfz * 4);
       if (FR.dead) { camera.rotateZ(0.1 * Math.min(1, (4.2 - FR.dead) / 2)); }
     }
-    camera.fov += (baseFov + Math.min(12, sp * 0.18) + (p.boost ? 8 : 0) - camera.fov) * Math.min(1, realDt * 3); camera.updateProjectionMatrix();
+    camera.fov += (baseFov + (fp ? 4 + Math.min(6, sp * 0.08) + (p.boost ? 4 : 0) : Math.min(12, sp * 0.18) + (p.boost ? 8 : 0)) - camera.fov) * Math.min(1, realDt * 3); camera.updateProjectionMatrix();
     placeCockpit(fp, ud, p.steer, sp / MPS, freeScene);
     FR.sky.position.copy(camera.position);
     FR.sun.position.set(p.x + 40, p.y + 60, p.z + 30); FR.sun.target.position.set(p.x, p.y, p.z); FR.sun.target.updateMatrixWorld();
