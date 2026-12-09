@@ -1,0 +1,425 @@
+#!/usr/bin/env python3
+"""
+Crypto perp scalper: scans Kraken Futures perps for 1-2 hour setups,
+backtests each strategy on recent history, and prints entry / stop / targets
+only for strategies that were profitable on that coin after fees.
+
+Standard library only. Run:
+    python3 scalper.py                      # scan top 20 perps by volume
+    python3 scalper.py --symbols PF_XBTUSD PF_ETHUSD --account 1000 --risk 1
+    python3 scalper.py --watch 15           # re-scan every 15 minutes
+    python3 scalper.py --synthetic          # offline self-test, fake data
+
+This is a tool, not financial advice. Read README.md before trading with it.
+"""
+import argparse
+import json
+import math
+import random
+import sys
+import time
+import urllib.request
+from datetime import datetime, timezone
+
+API = "https://futures.kraken.com"
+BAR_MIN = 15                 # signal timeframe (minutes)
+TIME_STOP_BARS = 8           # 8 x 15m = 2 hours max hold
+FEE_PER_SIDE = 0.0005        # Kraken taker ~0.05%; assume taker both sides
+SLIPPAGE = 0.0002            # per side
+MAINT_MARGIN = 0.005         # rough maintenance margin used for liquidation math
+MIN_TRADES = 15              # backtest must have at least this many trades
+MIN_EXPECTANCY_R = 0.10      # and at least +0.10R average per trade after costs
+
+
+# ----------------------------------------------------------------- data ----
+
+def _get(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "perp-scanner/1.0"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.loads(r.read().decode())
+
+
+def top_perps(n):
+    data = _get(f"{API}/derivatives/api/v3/tickers")
+    perps = [t for t in data["tickers"]
+             if t.get("symbol", "").startswith("PF_") and t.get("last")]
+    perps.sort(key=lambda t: -float(t.get("volumeQuote") or 0))
+    return [t["symbol"] for t in perps[:n]]
+
+
+def candles(symbol, res, days):
+    """Return list of dicts t,o,h,l,c,v (oldest first)."""
+    out, start, end = {}, int(time.time()) - days * 86400, int(time.time())
+    frm = start
+    while frm < end:
+        d = _get(f"{API}/api/charts/v1/trade/{symbol}/{res}?from={frm}&to={end}")
+        cs = d.get("candles", [])
+        if not cs:
+            break
+        for c in cs:
+            t = int(c["time"]) // 1000
+            out[t] = dict(t=t, o=float(c["open"]), h=float(c["high"]),
+                          l=float(c["low"]), c=float(c["close"]),
+                          v=float(c.get("volume") or 0))
+        last = int(cs[-1]["time"]) // 1000
+        if not d.get("more_candles") or last <= frm:
+            break
+        frm = last + 1
+    bars = [out[k] for k in sorted(out)]
+    # drop the still-forming candle
+    step = {"15m": 900, "1h": 3600}[res]
+    if bars and bars[-1]["t"] + step > time.time():
+        bars = bars[:-1]
+    return bars
+
+
+def synthetic(n=2000, seed=1, start=100.0):
+    """Random walk with regime changes, for offline testing only."""
+    rnd = random.Random(seed)
+    bars, p, drift, t = [], start, 0.0, int(time.time()) - n * 900
+    for i in range(n):
+        if i % 150 == 0:
+            drift = rnd.gauss(0, 0.0006)
+        vol = 0.004 * (0.5 + rnd.random())
+        o = p
+        c = o * (1 + drift + rnd.gauss(0, vol))
+        h = max(o, c) * (1 + abs(rnd.gauss(0, vol / 2)))
+        l = min(o, c) * (1 - abs(rnd.gauss(0, vol / 2)))
+        bars.append(dict(t=t, o=o, h=h, l=l, c=c, v=rnd.uniform(50, 150)))
+        p, t = c, t + 900
+    return bars
+
+
+def resample(bars, k):
+    out = []
+    for i in range(0, len(bars) - k + 1, k):
+        g = bars[i:i + k]
+        out.append(dict(t=g[0]["t"], o=g[0]["o"], h=max(b["h"] for b in g),
+                        l=min(b["l"] for b in g), c=g[-1]["c"],
+                        v=sum(b["v"] for b in g)))
+    return out
+
+
+# ----------------------------------------------------------- indicators ----
+
+def ema(vals, n):
+    out, k, e = [], 2 / (n + 1), None
+    for v in vals:
+        e = v if e is None else v * k + e * (1 - k)
+        out.append(e)
+    return out
+
+
+def atr(bars, n=14):
+    trs, prev = [], None
+    for b in bars:
+        tr = b["h"] - b["l"] if prev is None else max(
+            b["h"] - b["l"], abs(b["h"] - prev), abs(b["l"] - prev))
+        trs.append(tr)
+        prev = b["c"]
+    return ema(trs, n)  # Wilder-ish smoothing is fine here
+
+
+def rsi(closes, n=14):
+    out, ag, al = [50.0], 0.0, 0.0
+    for i in range(1, len(closes)):
+        ch = closes[i] - closes[i - 1]
+        g, l_ = max(ch, 0), max(-ch, 0)
+        ag = (ag * (n - 1) + g) / n
+        al = (al * (n - 1) + l_) / n
+        out.append(100.0 if al == 0 else 100 - 100 / (1 + ag / al))
+    return out
+
+
+def bollinger(closes, n=20, k=2.0):
+    mid, up, lo, width = [], [], [], []
+    for i in range(len(closes)):
+        w = closes[max(0, i - n + 1):i + 1]
+        m = sum(w) / len(w)
+        sd = math.sqrt(sum((x - m) ** 2 for x in w) / len(w))
+        mid.append(m); up.append(m + k * sd); lo.append(m - k * sd)
+        width.append((2 * k * sd) / m if m else 0)
+    return mid, up, lo, width
+
+
+def session_vwap(bars):
+    out, pv, vv, day = [], 0.0, 0.0, None
+    for b in bars:
+        d = b["t"] // 86400
+        if d != day:
+            pv, vv, day = 0.0, 0.0, d
+        tp = (b["h"] + b["l"] + b["c"]) / 3
+        pv += tp * b["v"]; vv += b["v"]
+        out.append(pv / vv if vv else tp)
+    return out
+
+
+def build(bars15):
+    c = [b["c"] for b in bars15]
+    ind = dict(c=c, ema20=ema(c, 20), ema50=ema(c, 50), atr=atr(bars15),
+               rsi=rsi(c), vwap=session_vwap(bars15))
+    ind["bb_mid"], ind["bb_up"], ind["bb_lo"], ind["bb_w"] = bollinger(c)
+    vols = [b["v"] for b in bars15]
+    ind["vol_avg"] = [sum(vols[max(0, i - 20):i]) / max(1, min(i, 20)) if i else vols[0]
+                      for i in range(len(vols))]
+    # 1h trend from 4 x 15m, mapped back onto each 15m bar (only closed 1h bars)
+    h1 = resample(bars15, 4)
+    h1c = [b["c"] for b in h1]
+    h1e = ema(h1c, 50)
+    trend = []
+    for i in range(len(bars15)):
+        j = (i + 1) // 4 - 1          # last fully closed hourly bar
+        if j < 3:
+            trend.append(0)
+        else:
+            up = h1c[j] > h1e[j] and h1e[j] > h1e[j - 3]
+            dn = h1c[j] < h1e[j] and h1e[j] < h1e[j - 3]
+            trend.append(1 if up else -1 if dn else 0)
+    ind["trend"] = trend
+    return ind
+
+
+# ----------------------------------------------------------- strategies ----
+# Each returns None or (side, stop_price) using only data up to bar i (closed).
+
+def strat_pullback(bars, ind, i):
+    """Trend pullback: 1h trend + 15m EMA stack, dip to EMA20/VWAP, reclaim."""
+    if i < 60:
+        return None
+    b, a, tr = bars[i], ind["atr"][i], ind["trend"][i]
+    e20, e50, r = ind["ema20"][i], ind["ema50"][i], ind["rsi"][i]
+    lows = min(x["l"] for x in bars[i - 5:i + 1])
+    highs = max(x["h"] for x in bars[i - 5:i + 1])
+    if tr == 1 and e20 > e50 and b["l"] <= e20 + 0.25 * a and b["c"] > e20 \
+            and b["c"] > b["o"] and 40 <= r <= 62 and b["c"] > ind["vwap"][i]:
+        return 1, min(lows, b["c"] - 1.2 * a) - 0.1 * a
+    if tr == -1 and e20 < e50 and b["h"] >= e20 - 0.25 * a and b["c"] < e20 \
+            and b["c"] < b["o"] and 38 <= r <= 60 and b["c"] < ind["vwap"][i]:
+        return -1, max(highs, b["c"] + 1.2 * a) + 0.1 * a
+    return None
+
+
+def strat_squeeze(bars, ind, i):
+    """Volatility squeeze breakout in direction of 1h trend, volume confirmed."""
+    if i < 120:
+        return None
+    w = ind["bb_w"]
+    recent = sorted(w[i - 100:i])
+    if w[i - 1] > recent[20]:           # previous bar must be in tightest 20%
+        return None
+    b, a, tr = bars[i], ind["atr"][i], ind["trend"][i]
+    if b["v"] < 1.5 * ind["vol_avg"][i]:
+        return None
+    if tr >= 0 and b["c"] > ind["bb_up"][i] and b["c"] > b["o"]:
+        return 1, max(ind["bb_mid"][i], b["c"] - 1.5 * a)
+    if tr <= 0 and b["c"] < ind["bb_lo"][i] and b["c"] < b["o"]:
+        return -1, min(ind["bb_mid"][i], b["c"] + 1.5 * a)
+    return None
+
+
+def strat_vwap_revert(bars, ind, i):
+    """Mean reversion: stretched >2.2 ATR from VWAP with RSI extreme, no 1h trend against."""
+    if i < 60:
+        return None
+    b, a, v, r, tr = bars[i], ind["atr"][i], ind["vwap"][i], ind["rsi"][i], ind["trend"][i]
+    if b["c"] < v - 2.2 * a and r < 28 and tr != -1 and b["c"] > b["o"]:
+        return 1, b["l"] - 0.5 * a
+    if b["c"] > v + 2.2 * a and r > 72 and tr != 1 and b["c"] < b["o"]:
+        return -1, b["h"] + 0.5 * a
+    return None
+
+
+STRATS = {
+    "trend_pullback": (strat_pullback, 2.0),   # (fn, take-profit in R)
+    "squeeze_breakout": (strat_squeeze, 2.0),
+    "vwap_reversion": (strat_vwap_revert, 1.5),
+}
+
+
+# ------------------------------------------------------------- backtest ----
+
+def backtest(bars, ind, fn, tp_r):
+    """Enter at next bar open. Stop checked before target inside a bar
+    (pessimistic). Exit at close after TIME_STOP_BARS. Costs in R."""
+    trades, i, n = [], 0, len(bars)
+    while i < n - 2:
+        sig = fn(bars, ind, i)
+        if not sig:
+            i += 1
+            continue
+        side, stop = sig
+        entry = bars[i + 1]["o"]
+        risk = (entry - stop) * side
+        if risk <= 0 or risk / entry < 0.001:
+            i += 1
+            continue
+        target = entry + side * tp_r * risk
+        exit_p, j = None, i + 1
+        for j in range(i + 1, min(n, i + 1 + TIME_STOP_BARS)):
+            b = bars[j]
+            hit_stop = b["l"] <= stop if side == 1 else b["h"] >= stop
+            hit_tp = b["h"] >= target if side == 1 else b["l"] <= target
+            if hit_stop:
+                exit_p = stop; break
+            if hit_tp:
+                exit_p = target; break
+        if exit_p is None:
+            exit_p = bars[j]["c"]
+        cost = (FEE_PER_SIDE + SLIPPAGE) * 2 * entry
+        trades.append(((exit_p - entry) * side - cost) / risk)
+        i = j + 1
+    return stats(trades)
+
+
+def stats(rs):
+    if not rs:
+        return dict(n=0, win=0, exp=0, pf=0, dd=0, total=0)
+    wins = [r for r in rs if r > 0]
+    loss = [r for r in rs if r <= 0]
+    eq = peak = dd = 0.0
+    for r in rs:
+        eq += r; peak = max(peak, eq); dd = max(dd, peak - eq)
+    return dict(n=len(rs), win=len(wins) / len(rs), exp=sum(rs) / len(rs),
+                pf=(sum(wins) / -sum(loss)) if loss and sum(loss) < 0 else float("inf"),
+                dd=dd, total=sum(rs))
+
+
+# ------------------------------------------------------------ position ----
+
+def plan(side, entry, stop, tp_r, account, risk_pct, lev_cap):
+    risk_per_unit = abs(entry - stop)
+    stop_pct = risk_per_unit / entry
+    risk_usd = account * risk_pct / 100
+    notional = risk_usd / (stop_pct + 2 * (FEE_PER_SIDE + SLIPPAGE))
+    lev_needed = notional / account
+    # Highest leverage where liquidation sits at least 2x the stop distance away
+    lev_safe = 1 / (2 * stop_pct + MAINT_MARGIN)
+    lev = min(lev_cap, max(1.0, lev_needed))
+    liq_dist = max(0.0, 1 / lev - MAINT_MARGIN)
+    liq = entry * (1 - liq_dist) if side == 1 else entry * (1 + liq_dist)
+    return dict(stop_pct=stop_pct, risk_usd=risk_usd, notional=notional,
+                lev_needed=lev_needed, lev_safe=lev_safe, lev=lev, liq=liq,
+                tp1=entry + side * 1.0 * risk_per_unit,
+                tp2=entry + side * tp_r * risk_per_unit,
+                margin=notional / lev)
+
+
+def fmt(p):
+    return f"{p:,.2f}" if p >= 100 else f"{p:,.4f}" if p >= 1 else f"{p:.6f}"
+
+
+# ---------------------------------------------------------------- scan ----
+
+def scan(symbols, args, data_fn):
+    picks, report = [], []
+    for sym in symbols:
+        try:
+            bars = data_fn(sym)
+        except Exception as e:  # network / bad symbol
+            print(f"  {sym}: skipped ({e})", file=sys.stderr)
+            continue
+        if len(bars) < 300:
+            continue
+        ind = build(bars)
+        last = len(bars) - 1
+        for name, (fn, tp_r) in STRATS.items():
+            st = backtest(bars[:-1], ind, fn, tp_r)   # history excluding signal bar
+            report.append((sym, name, st))
+            ok = st["n"] >= MIN_TRADES and st["exp"] >= MIN_EXPECTANCY_R and st["pf"] > 1.2
+            sig = fn(bars, ind, last)
+            if sig and ok:
+                side, stop = sig
+                entry = bars[last]["c"]
+                if (entry - stop) * side <= 0:
+                    continue
+                p = plan(side, entry, stop, tp_r, args.account, args.risk, args.max_lev)
+                picks.append((st["exp"], sym, name, side, entry, stop, tp_r, st, p,
+                              bars[last]["t"]))
+    return picks, report
+
+
+def print_report(report, show_all):
+    print("\nBacktest on fetched history (after fees + slippage, R = multiples of risk)")
+    print(f"{'symbol':<14}{'strategy':<18}{'trades':>7}{'win%':>7}{'exp R':>8}{'PF':>6}{'maxDD R':>9}")
+    rows = sorted(report, key=lambda r: -r[2]["exp"])
+    for sym, name, st in rows if show_all else rows[:15]:
+        pf = "inf" if st["pf"] == float("inf") else f"{st['pf']:.2f}"
+        print(f"{sym:<14}{name:<18}{st['n']:>7}{st['win']*100:>6.0f}%{st['exp']:>8.2f}{pf:>6}{st['dd']:>9.1f}")
+    agg = {}
+    for _, name, st in report:
+        a = agg.setdefault(name, [0, 0.0])
+        a[0] += st["n"]; a[1] += st["total"]
+    print("\nAll symbols combined:")
+    for name, (n, tot) in agg.items():
+        print(f"  {name:<18} {n:>5} trades   avg {tot / n if n else 0:+.2f}R per trade")
+
+
+def print_picks(picks, args):
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    if not picks:
+        print(f"\n[{now}] No qualifying setups right now. That is normal; most 15m bars "
+              "have none. Re-run on the next 15m close or use --watch.")
+        return
+    print(f"\n[{now}] SETUPS (valid for the next 15 minutes; skip if price has run "
+          "more than 0.3R past entry)")
+    for exp, sym, name, side, entry, stop, tp_r, st, p, t in sorted(picks, reverse=True):
+        bar = datetime.fromtimestamp(t, timezone.utc).strftime("%H:%M")
+        print("-" * 72)
+        print(f"{sym}  {'LONG' if side == 1 else 'SHORT'}  via {name}  (signal bar {bar} UTC)")
+        print(f"  Entry     {fmt(entry)}")
+        print(f"  Stop      {fmt(stop)}   ({p['stop_pct']*100:.2f}% away)")
+        print(f"  Target 1  {fmt(p['tp1'])}   (1R: take half, move stop to entry)")
+        print(f"  Target 2  {fmt(p['tp2'])}   ({tp_r:g}R)")
+        print(f"  Time stop close at market after 2h if neither hit")
+        print(f"  Size      ${p['notional']:,.0f} notional risks ${p['risk_usd']:,.0f} "
+              f"({args.risk}% of ${args.account:,.0f})")
+        print(f"  Leverage  needs {p['lev_needed']:.1f}x | using {p['lev']:.1f}x | "
+              f"max safe {p['lev_safe']:.0f}x | est. liquidation {fmt(p['liq'])}")
+        if p["lev_needed"] > args.max_lev:
+            print(f"  !! Needs more than your {args.max_lev:g}x cap: size is capped, "
+                  "so you risk less than planned.")
+        if p["lev"] > p["lev_safe"]:
+            print("  !! Liquidation would sit too close to the stop. Do not use this leverage.")
+        print(f"  Backtest  {st['n']} trades, {st['win']*100:.0f}% win, {st['exp']:+.2f}R avg, "
+              f"PF {st['pf']:.2f}, worst drawdown {st['dd']:.1f}R")
+    print("-" * 72)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--symbols", nargs="*", help="e.g. PF_XBTUSD PF_ETHUSD PF_SOLUSD")
+    ap.add_argument("--top", type=int, default=20, help="scan top N perps by volume")
+    ap.add_argument("--days", type=int, default=30, help="history to backtest on")
+    ap.add_argument("--account", type=float, default=1000, help="account size in USD")
+    ap.add_argument("--risk", type=float, default=1.0, help="%% of account risked per trade")
+    ap.add_argument("--max-lev", type=float, default=20, help="never use more than this")
+    ap.add_argument("--watch", type=int, default=0, help="re-scan every N minutes")
+    ap.add_argument("--all", action="store_true", help="show every backtest row")
+    ap.add_argument("--synthetic", action="store_true", help="offline test with fake data")
+    args = ap.parse_args()
+
+    if args.synthetic:
+        symbols = [f"FAKE_{i}" for i in range(6)]
+        data_fn = lambda s: synthetic(seed=int(s.split("_")[1]) + 1)
+        print("SYNTHETIC DATA: results are meaningless; this only checks the code runs.")
+    else:
+        symbols = args.symbols or top_perps(args.top)
+        data_fn = lambda s: candles(s, "15m", args.days)
+
+    while True:
+        print(f"Scanning {len(symbols)} perps: {' '.join(symbols)}")
+        picks, report = scan(symbols, args, data_fn)
+        print_report(report, args.all)
+        print_picks(picks, args)
+        if not args.watch:
+            break
+        # sleep until just after the next 15m close
+        now = time.time()
+        nxt = (int(now) // 900 + 1) * 900 + 20
+        nxt += (args.watch // 15 - 1) * 900 if args.watch > 15 else 0
+        time.sleep(max(30, nxt - now))
+
+
+if __name__ == "__main__":
+    main()
