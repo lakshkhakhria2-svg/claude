@@ -229,19 +229,114 @@ def strat_vwap_revert(bars, ind, i):
     return None
 
 
+def strat_momentum(bars, ind, i):
+    """Intraday time-series momentum (Shen, Urquhart & Wang 2022): a strong
+    move over the last 2h tends to continue. Signal when the 8-bar return is
+    > 2.5 ATR and the latest bar closes near its extreme."""
+    if i < 60:
+        return None
+    b, a = bars[i], ind["atr"][i]
+    move = b["c"] - bars[i - 8]["c"]
+    rng = b["h"] - b["l"] or a
+    if move > 2.5 * a and (b["c"] - b["l"]) / rng > 0.6:
+        return 1, b["c"] - 1.5 * a
+    if move < -2.5 * a and (b["h"] - b["c"]) / rng > 0.6:
+        return -1, b["c"] + 1.5 * a
+    return None
+
+
+def _orb(bars, ind, i, open_min):
+    """Opening-range breakout: range = first hour after open_min (UTC minutes),
+    trade the first close outside it within the next 3 hours."""
+    if i < 60:
+        return None
+    b = bars[i]
+    day = b["t"] - b["t"] % 86400
+    start = day + open_min * 60
+    if not (start + 3600 <= b["t"] < start + 4 * 3600):
+        return None
+    rng = [x for x in bars[i - 20:i] if start <= x["t"] < start + 3600]
+    if len(rng) < 4:
+        return None
+    hi, lo = max(x["h"] for x in rng), min(x["l"] for x in rng)
+    prev = bars[i - 1]["c"]
+    first = all(start + 3600 > x["t"] or lo <= x["c"] <= hi
+                for x in bars[i - 12:i])            # no earlier breakout today
+    if not first:
+        return None
+    mid = (hi + lo) / 2
+    if b["c"] > hi >= prev:
+        return 1, mid
+    if b["c"] < lo <= prev:
+        return -1, mid
+    return None
+
+
+def strat_orb_us(bars, ind, i):
+    return _orb(bars, ind, i, 13 * 60 + 30)      # NY cash open 13:30 UTC
+
+
+def strat_orb_utc(bars, ind, i):
+    return _orb(bars, ind, i, 0)                 # crypto daily open 00:00 UTC
+
+
+def strat_donchian(bars, ind, i):
+    """4h channel breakout (16 bars) aligned with the 1h trend."""
+    if i < 60:
+        return None
+    b, a, tr = bars[i], ind["atr"][i], ind["trend"][i]
+    hi = max(x["h"] for x in bars[i - 16:i])
+    lo = min(x["l"] for x in bars[i - 16:i])
+    if tr == 1 and b["c"] > hi:
+        return 1, b["c"] - 1.5 * a
+    if tr == -1 and b["c"] < lo:
+        return -1, b["c"] + 1.5 * a
+    return None
+
+
+def strat_flush(bars, ind, i):
+    """Liquidation-flush reversal: a >3 ATR candle on 2.5x volume, then a bar
+    that fails to extend it and closes back the other way."""
+    if i < 60:
+        return None
+    f, b, a = bars[i - 1], bars[i], ind["atr"][i - 2]
+    if f["v"] < 2.5 * ind["vol_avg"][i - 1]:
+        return None
+    if f["o"] - f["c"] > 3 * a and b["l"] >= f["l"] and b["c"] > b["o"]:
+        return 1, f["l"] - 0.3 * a
+    if f["c"] - f["o"] > 3 * a and b["h"] <= f["h"] and b["c"] < b["o"]:
+        return -1, f["h"] + 0.3 * a
+    return None
+
+
 STRATS = {
     "trend_pullback": (strat_pullback, 2.0),   # (fn, take-profit in R)
     "squeeze_breakout": (strat_squeeze, 2.0),
     "vwap_reversion": (strat_vwap_revert, 1.5),
+    "momentum_2h": (strat_momentum, 2.0),
+    "orb_us_open": (strat_orb_us, 2.0),
+    "orb_utc_open": (strat_orb_utc, 2.0),
+    "donchian_4h": (strat_donchian, 2.0),
+    "liq_flush": (strat_flush, 1.5),
 }
+
+# Strategies allowed to produce live picks. Only ones that were positive
+# across all coins combined, in-sample AND out-of-sample (see --research).
+LIVE = set(STRATS)
 
 
 # ------------------------------------------------------------- backtest ----
 
 def backtest(bars, ind, fn, tp_r):
+    return stats(trades_for(bars, ind, fn, tp_r))
+
+
+def trades_for(bars, ind, fn, tp_r, lo=0, hi=None):
     """Enter at next bar open. Stop checked before target inside a bar
-    (pessimistic). Exit at close after TIME_STOP_BARS. Costs in R."""
-    trades, i, n = [], 0, len(bars)
+    (pessimistic). Exit at close after TIME_STOP_BARS. Costs in R.
+    Only signals on bars lo..hi-1 are taken."""
+    n = len(bars) if hi is None else min(hi, len(bars))
+    trades, i = [], lo
     while i < n - 2:
         sig = fn(bars, ind, i)
         if not sig:
@@ -268,7 +363,7 @@ def backtest(bars, ind, fn, tp_r):
         cost = (FEE_PER_SIDE + SLIPPAGE) * 2 * entry
         trades.append(((exit_p - entry) * side - cost) / risk)
         i = j + 1
-    return stats(trades)
+    return trades
 
 
 def stats(rs):
@@ -308,6 +403,39 @@ def fmt(p):
     return f"{p:,.2f}" if p >= 100 else f"{p:,.4f}" if p >= 1 else f"{p:.6f}"
 
 
+# ------------------------------------------------------------ research ----
+
+def research(symbols, data_fn, split=0.6):
+    """Pool trades across all symbols. In-sample = first 60% of each symbol's
+    history, out-of-sample = last 40%. No per-coin selection."""
+    pool = {k: ([], []) for k in STRATS}
+    for sym in symbols:
+        try:
+            bars = data_fn(sym)
+        except Exception as e:
+            print(f"  {sym}: skipped ({e})", file=sys.stderr)
+            continue
+        if len(bars) < 500:
+            continue
+        ind, cut = build(bars), int(len(bars) * split)
+        for name, (fn, tp_r) in STRATS.items():
+            pool[name][0].extend(trades_for(bars, ind, fn, tp_r, 0, cut))
+            pool[name][1].extend(trades_for(bars, ind, fn, tp_r, cut))
+    print(f"\nPooled over {len(symbols)} symbols (after fees + slippage)")
+    print(f"{'strategy':<18}{'IS n':>6}{'IS R/tr':>9}{'IS PF':>7}   {'OOS n':>6}{'OOS R/tr':>9}{'OOS PF':>7}  verdict")
+    keep = []
+    for name, (a, b) in pool.items():
+        sa, sb = stats(a), stats(b)
+        ok = sa["n"] >= 30 and sb["n"] >= 20 and sa["exp"] > 0.03 and sb["exp"] > 0.03
+        if ok:
+            keep.append(name)
+        f = lambda x: "inf" if x == float("inf") else f"{x:.2f}"
+        print(f"{name:<18}{sa['n']:>6}{sa['exp']:>+9.3f}{f(sa['pf']):>7}   "
+              f"{sb['n']:>6}{sb['exp']:>+9.3f}{f(sb['pf']):>7}  {'KEEP' if ok else 'drop'}")
+    print("\nKeep (positive in both halves): " + (", ".join(keep) or "none"))
+    return keep
+
+
 # ---------------------------------------------------------------- scan ----
 
 def scan(symbols, args, data_fn):
@@ -323,6 +451,8 @@ def scan(symbols, args, data_fn):
         ind = build(bars)
         last = len(bars) - 1
         for name, (fn, tp_r) in STRATS.items():
+            if name not in LIVE:
+                continue
             st = backtest(bars[:-1], ind, fn, tp_r)   # history excluding signal bar
             report.append((sym, name, st))
             ok = st["n"] >= MIN_TRADES and st["exp"] >= MIN_EXPECTANCY_R and st["pf"] > 1.2
@@ -396,6 +526,11 @@ def main():
     ap.add_argument("--max-lev", type=float, default=20, help="never use more than this")
     ap.add_argument("--watch", type=int, default=0, help="re-scan every N minutes")
     ap.add_argument("--all", action="store_true", help="show every backtest row")
+    ap.add_argument("--research", action="store_true",
+                    help="pooled in-sample / out-of-sample test of every strategy")
+    ap.add_argument("--fee", type=float, help="fee per side in %%, e.g. 0.02 for maker")
+    ap.add_argument("--slip", type=float, help="slippage per side in %%")
+    ap.add_argument("--only", nargs="*", help="only these strategies may give live picks")
     ap.add_argument("--synthetic", action="store_true", help="offline test with fake data")
     args = ap.parse_args()
 
@@ -406,6 +541,17 @@ def main():
     else:
         symbols = args.symbols or top_perps(args.top)
         data_fn = lambda s: candles(s, "15m", args.days)
+
+    global FEE_PER_SIDE, SLIPPAGE
+    if args.fee is not None:
+        FEE_PER_SIDE = args.fee / 100
+    if args.slip is not None:
+        SLIPPAGE = args.slip / 100
+    if args.research:
+        research(symbols, data_fn)
+        return
+    if args.only:
+        LIVE.clear(); LIVE.update(args.only)
 
     while True:
         print(f"Scanning {len(symbols)} perps: {' '.join(symbols)}")
