@@ -73,6 +73,20 @@ def candles(symbol, res, days):
     return bars
 
 
+def funding(symbol):
+    """Hourly funding history: list of (unix_time, relative_rate)."""
+    d = _get(f"{API}/derivatives/api/v3/historical-funding-rates?symbol={symbol}")
+    out = []
+    for r in d.get("rates", []):
+        ts = r["timestamp"]
+        t = int(datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp())
+        out.append((t, float(r.get("relativeFundingRate") or 0)))
+    return sorted(out)
+
+
+CTX = {"btc": None, "funding": {}}   # filled before scanning
+
+
 def synthetic(n=2000, seed=1, start=100.0):
     """Random walk with regime changes, for offline testing only."""
     rnd = random.Random(seed)
@@ -154,7 +168,7 @@ def session_vwap(bars):
     return out
 
 
-def build(bars15):
+def build(bars15, sym=None):
     c = [b["c"] for b in bars15]
     ind = dict(c=c, ema20=ema(c, 20), ema50=ema(c, 50), atr=atr(bars15),
                rsi=rsi(c), vwap=session_vwap(bars15))
@@ -176,6 +190,21 @@ def build(bars15):
             dn = h1c[j] < h1e[j] and h1e[j] < h1e[j - 3]
             trend.append(1 if up else -1 if dn else 0)
     ind["trend"] = trend
+    btc = CTX.get("btc")
+    if btc:
+        m = {b["t"]: b["c"] for b in btc}
+        ind["btc"] = [m.get(b["t"]) for b in bars15]
+        ind["btc_atr"] = None
+        bm = {b["t"]: a for b, a in zip(btc, atr(btc))}
+        ind["btc_atr"] = [bm.get(b["t"]) for b in bars15]
+    fr = CTX["funding"].get(sym)
+    if fr:
+        vals, k, cur = [], 0, None
+        for b in bars15:
+            while k < len(fr) and fr[k][0] <= b["t"]:
+                cur = fr[k][1]; k += 1
+            vals.append(cur)
+        ind["fund"] = vals
     return ind
 
 
@@ -309,6 +338,67 @@ def strat_flush(bars, ind, i):
     return None
 
 
+def _alt_vs_btc(bars, ind, i):
+    """Return (btc 1h move in btc ATRs, alt 1h move in alt ATRs) or None."""
+    if i < 60 or "btc" not in ind:
+        return None
+    b0, b1, ba = ind["btc"][i - 4], ind["btc"][i], ind["btc_atr"][i]
+    if not (b0 and b1 and ba):
+        return None
+    a = ind["atr"][i]
+    return (b1 - b0) / ba, (bars[i]["c"] - bars[i - 4]["c"]) / a
+
+
+def strat_alt_catchup(bars, ind, i):
+    """BTC made a big 1h move (>3 ATR) and the alt lagged (<1 ATR): trade the
+    alt in BTC's direction, expecting it to catch up."""
+    r = _alt_vs_btc(bars, ind, i)
+    if not r:
+        return None
+    bm, am = r
+    a, c = ind["atr"][i], bars[i]["c"]
+    if bm > 3 and am < 1:
+        return 1, c - 1.5 * a
+    if bm < -3 and am > -1:
+        return -1, c + 1.5 * a
+    return None
+
+
+def strat_alt_seesaw(bars, ind, i):
+    """Seesaw effect (Jia et al.): after a big BTC 1h move, alts that already
+    moved with it overshoot and partly reverse."""
+    r = _alt_vs_btc(bars, ind, i)
+    if not r:
+        return None
+    bm, am = r
+    a, b = ind["atr"][i], bars[i]
+    if bm > 3 and am > 3 and b["c"] < b["o"]:
+        return -1, b["h"] + 0.5 * a
+    if bm < -3 and am < -3 and b["c"] > b["o"]:
+        return 1, b["l"] - 0.5 * a
+    return None
+
+
+def strat_funding_fade(bars, ind, i):
+    """Funding extreme vs its own last 7 days (z > 2.5): the crowded side
+    pays; fade it once a candle turns against the crowd. Hold up to 4h."""
+    f = ind.get("fund")
+    if i < 700 or not f or f[i] is None:
+        return None
+    w = [x for x in f[i - 672:i] if x is not None]
+    if len(w) < 300:
+        return None
+    m = sum(w) / len(w)
+    sd = math.sqrt(sum((x - m) ** 2 for x in w) / len(w)) or 1e-12
+    z = (f[i] - m) / sd
+    b, a = bars[i], ind["atr"][i]
+    if z > 2.5 and b["c"] < b["o"]:
+        return -1, max(x["h"] for x in bars[i - 4:i + 1]) + 0.3 * a
+    if z < -2.5 and b["c"] > b["o"]:
+        return 1, min(x["l"] for x in bars[i - 4:i + 1]) - 0.3 * a
+    return None
+
+
 STRATS = {
     "trend_pullback": (strat_pullback, 2.0),   # (fn, take-profit in R)
     "squeeze_breakout": (strat_squeeze, 2.0),
@@ -318,6 +408,14 @@ STRATS = {
     "orb_utc_open": (strat_orb_utc, 2.0),
     "donchian_4h": (strat_donchian, 2.0),
     "liq_flush": (strat_flush, 1.5),
+    "alt_catchup": (strat_alt_catchup, 2.0),
+    "alt_seesaw": (strat_alt_seesaw, 1.5),
+    "funding_fade": (strat_funding_fade, 2.0, 16),
+    # longer-hold versions: wider target, up to 6h, so costs are a smaller slice
+    "orb_us_6h": (strat_orb_us, 3.0, 24),
+    "momentum_6h": (strat_momentum, 3.0, 24),
+    "donchian_6h": (strat_donchian, 3.0, 24),
+    "pullback_6h": (strat_pullback, 3.0, 24),
 }
 
 # Strategies allowed to produce live picks. Only ones that were positive
@@ -327,11 +425,15 @@ LIVE = set(STRATS)
 
 # ------------------------------------------------------------- backtest ----
 
-def backtest(bars, ind, fn, tp_r):
-    return stats(trades_for(bars, ind, fn, tp_r))
+def backtest(bars, ind, fn, tp_r, hold=TIME_STOP_BARS):
+    return stats(trades_for(bars, ind, fn, tp_r, hold=hold))
 
 
-def trades_for(bars, ind, fn, tp_r, lo=0, hi=None):
+def spec(sp):
+    return (tuple(sp) + (TIME_STOP_BARS,))[:3]
+
+
+def trades_for(bars, ind, fn, tp_r, lo=0, hi=None, hold=TIME_STOP_BARS):
     """Enter at next bar open. Stop checked before target inside a bar
     (pessimistic). Exit at close after TIME_STOP_BARS. Costs in R.
     Only signals on bars lo..hi-1 are taken."""
@@ -350,7 +452,7 @@ def trades_for(bars, ind, fn, tp_r, lo=0, hi=None):
             continue
         target = entry + side * tp_r * risk
         exit_p, j = None, i + 1
-        for j in range(i + 1, min(n, i + 1 + TIME_STOP_BARS)):
+        for j in range(i + 1, min(n, i + 1 + hold)):
             b = bars[j]
             hit_stop = b["l"] <= stop if side == 1 else b["h"] >= stop
             hit_tp = b["h"] >= target if side == 1 else b["l"] <= target
@@ -417,10 +519,11 @@ def research(symbols, data_fn, split=0.6):
             continue
         if len(bars) < 500:
             continue
-        ind, cut = build(bars), int(len(bars) * split)
-        for name, (fn, tp_r) in STRATS.items():
-            pool[name][0].extend(trades_for(bars, ind, fn, tp_r, 0, cut))
-            pool[name][1].extend(trades_for(bars, ind, fn, tp_r, cut))
+        ind, cut = build(bars, sym), int(len(bars) * split)
+        for name, sp in STRATS.items():
+            fn, tp_r, hold = spec(sp)
+            pool[name][0].extend(trades_for(bars, ind, fn, tp_r, 0, cut, hold))
+            pool[name][1].extend(trades_for(bars, ind, fn, tp_r, cut, None, hold))
     print(f"\nPooled over {len(symbols)} symbols (after fees + slippage)")
     print(f"{'strategy':<18}{'IS n':>6}{'IS R/tr':>9}{'IS PF':>7}   {'OOS n':>6}{'OOS R/tr':>9}{'OOS PF':>7}  verdict")
     keep = []
@@ -448,14 +551,17 @@ def scan(symbols, args, data_fn):
             continue
         if len(bars) < 300:
             continue
-        ind = build(bars)
+        ind = build(bars, sym)
         last = len(bars) - 1
-        for name, (fn, tp_r) in STRATS.items():
+        for name, sp in STRATS.items():
             if name not in LIVE:
                 continue
-            st = backtest(bars[:-1], ind, fn, tp_r)   # history excluding signal bar
+            fn, tp_r, hold = spec(sp)
+            st = backtest(bars[:-1], ind, fn, tp_r, hold)   # history excluding signal bar
             report.append((sym, name, st))
             ok = st["n"] >= MIN_TRADES and st["exp"] >= MIN_EXPECTANCY_R and st["pf"] > 1.2
+            if args.paper:
+                ok = True
             sig = fn(bars, ind, last)
             if sig and ok:
                 side, stop = sig
@@ -530,6 +636,8 @@ def main():
                     help="pooled in-sample / out-of-sample test of every strategy")
     ap.add_argument("--fee", type=float, help="fee per side in %%, e.g. 0.02 for maker")
     ap.add_argument("--slip", type=float, help="slippage per side in %%")
+    ap.add_argument("--paper", action="store_true",
+                    help="show signals even if the per-coin backtest is weak (paper-trade only)")
     ap.add_argument("--only", nargs="*", help="only these strategies may give live picks")
     ap.add_argument("--synthetic", action="store_true", help="offline test with fake data")
     args = ap.parse_args()
@@ -547,6 +655,18 @@ def main():
         FEE_PER_SIDE = args.fee / 100
     if args.slip is not None:
         SLIPPAGE = args.slip / 100
+    if not args.synthetic:
+        try:
+            CTX["btc"] = candles("PF_XBTUSD", "15m", args.days)
+        except Exception as e:
+            print(f"BTC context unavailable ({e})", file=sys.stderr)
+        for sym in symbols:
+            try:
+                CTX["funding"][sym] = funding(sym)
+            except Exception as e:
+                print(f"  funding {sym}: unavailable ({e})", file=sys.stderr)
+    else:
+        CTX["btc"] = synthetic(seed=1)
     if args.research:
         research(symbols, data_fn)
         return
