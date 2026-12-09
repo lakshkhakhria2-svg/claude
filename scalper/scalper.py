@@ -42,12 +42,27 @@ def _get(url):
 def top_perps(n):
     data = _get(f"{API}/derivatives/api/v3/tickers")
     perps = [t for t in data["tickers"]
-             if t.get("symbol", "").startswith("PF_") and t.get("last")]
+             if t.get("symbol", "").startswith("PF_") and t.get("last")
+             and not t["symbol"].endswith("XUSD") and t["symbol"] != "PF_XAUUSD"]
     perps.sort(key=lambda t: -float(t.get("volumeQuote") or 0))
     return [t["symbol"] for t in perps[:n]]
 
 
 def candles(symbol, res, days):
+    """Cached wrapper: reuse a fetch made in the last 15 minutes."""
+    import os
+    d = os.environ.get("SCALPER_CACHE")
+    if d:
+        f = os.path.join(d, f"{symbol}_{res}_{days}.json")
+        if os.path.exists(f) and time.time() - os.path.getmtime(f) < 900:
+            return json.load(open(f))
+        bars = _candles(symbol, res, days)
+        json.dump(bars, open(f, "w"))
+        return bars
+    return _candles(symbol, res, days)
+
+
+def _candles(symbol, res, days):
     """Return list of dicts t,o,h,l,c,v (oldest first)."""
     out, start, end = {}, int(time.time()) - days * 86400, int(time.time())
     frm = start
@@ -456,8 +471,8 @@ def trades_for(bars, ind, fn, tp_r, lo=0, hi=None, hold=TIME_STOP_BARS):
             b = bars[j]
             hit_stop = b["l"] <= stop if side == 1 else b["h"] >= stop
             hit_tp = b["h"] >= target if side == 1 else b["l"] <= target
-            if hit_stop:
-                exit_p = stop; break
+            if hit_stop:   # gapped past the stop -> filled at the open
+                exit_p = min(stop, b["o"]) if side == 1 else max(stop, b["o"]); break
             if hit_tp:
                 exit_p = target; break
         if exit_p is None:
@@ -537,6 +552,166 @@ def research(symbols, data_fn, split=0.6):
               f"{sb['n']:>6}{sb['exp']:>+9.3f}{f(sb['pf']):>7}  {'KEEP' if ok else 'drop'}")
     print("\nKeep (positive in both halves): " + (", ".join(keep) or "none"))
     return keep
+
+
+# --------------------------------------------------------------- sweep ----
+
+def make_mom(look, k, stop_atr, sign):
+    """sign=+1 momentum, -1 reversal. Signal when |look-bar move| > k ATR."""
+    def fn(bars, ind, i):
+        if i < max(60, look):
+            return None
+        a, c = ind["atr"][i], bars[i]["c"]
+        if a <= 0:
+            return None
+        mv = (c - bars[i - look]["c"]) / a
+        if mv > k:
+            d = sign
+        elif mv < -k:
+            d = -sign
+        else:
+            return None
+        return d, c - d * stop_atr * a
+    return fn
+
+
+def make_trend(fast, slow, stop_atr):
+    """Trend filter on EMAs of 15m closes (e.g. 4h/1d equivalents): enter on
+    the bar the fast EMA crosses the slow one."""
+    def fn(bars, ind, i):
+        key = (fast, slow)
+        cache = ind.setdefault("_ema", {})
+        if key not in cache:
+            cache[key] = (ema(ind["c"], fast), ema(ind["c"], slow))
+        ef, es = cache[key]
+        if i < slow:
+            return None
+        a, c = ind["atr"][i], bars[i]["c"]
+        if ef[i] > es[i] and ef[i - 1] <= es[i - 1]:
+            return 1, c - stop_atr * a
+        if ef[i] < es[i] and ef[i - 1] >= es[i - 1]:
+            return -1, c + stop_atr * a
+        return None
+    return fn
+
+
+def sweep(symbols, data_fn, split=0.6):
+    cfgs = []
+    for look in (4, 16, 48, 96):
+        for k in (2, 4, 6):
+            for sign in (1, -1):
+                for stop in (1.5, 3):
+                    for hold, tp in ((8, 2), (16, 3), (48, 99), (96, 99)):
+                        cfgs.append((f"{'mom' if sign > 0 else 'rev'} L{look} k{k} s{stop} h{hold}",
+                                     make_mom(look, k, stop, sign), tp, hold))
+    for fast, slow in ((16, 64), (32, 128), (48, 192), (96, 384)):
+        for stop in (2, 4):
+            for hold in (48, 96, 192):
+                cfgs.append((f"ema {fast}/{slow} s{stop} h{hold}",
+                             make_trend(fast, slow, stop), 99, hold))
+    data = []
+    for sym in symbols:
+        try:
+            bars = data_fn(sym)
+        except Exception as e:
+            print(f"  {sym}: skipped ({e})", file=sys.stderr)
+            continue
+        if len(bars) > 1000:
+            data.append((bars, build(bars, sym), int(len(bars) * split)))
+    print(f"{len(cfgs)} configs x {len(data)} symbols, "
+          f"{min(len(d[0]) for d in data)}-{max(len(d[0]) for d in data)} bars each")
+    res = []
+    for name, fn, tp, hold in cfgs:
+        a, b = [], []
+        for bars, ind, cut in data:
+            a += trades_for(bars, ind, fn, tp, 0, cut, hold)
+            b += trades_for(bars, ind, fn, tp, cut, None, hold)
+        res.append((name, stats(a), stats(b), tstat(b)))
+    good = [r for r in res if r[1]["n"] >= 100 and r[1]["exp"] > 0]
+    good.sort(key=lambda r: -r[1]["exp"])
+    print(f"\n{len(good)} of {len(res)} configs positive in-sample. Top 15 by in-sample, with out-of-sample:")
+    print(f"{'config':<30}{'IS n':>6}{'IS R':>8}   {'OOS n':>6}{'OOS R':>8}{'OOS t':>7}")
+    for name, sa, sb, t in good[:15]:
+        print(f"{name:<30}{sa['n']:>6}{sa['exp']:>+8.3f}   {sb['n']:>6}{sb['exp']:>+8.3f}{t:>7.2f}")
+    oos_pos = sum(1 for r in res if r[2]["n"] >= 50 and r[2]["exp"] > 0)
+    print(f"\nAll configs: {oos_pos} of {len(res)} positive out-of-sample "
+          f"(about half would be by chance if there is no edge)")
+    win = [r for r in good[:15] if r[2]["n"] >= 50 and r[2]["exp"] > 0.05 and r[3] > 2]
+    print("PASS (top in-sample AND OOS > +0.05R with t > 2): " +
+          (", ".join(r[0] for r in win) or "none"))
+
+
+def probe(symbols, data_fn, cfgs, split=0.6):
+    """cfgs: strings like 'rev:16:6:1.5:48' (kind:look:k:stop:hold).
+    Shows OOS, coin breadth, monthly results, and results without the best 5%
+    of trades (checks whether a few outliers carry it)."""
+    data = []
+    for sym in symbols:
+        try:
+            bars = data_fn(sym)
+        except Exception:
+            continue
+        if len(bars) > 1000:
+            data.append((sym, bars, build(bars, sym), int(len(bars) * split)))
+    for cfg in cfgs:
+        kind, look, k, stop, hold = cfg.split(":")
+        fn = make_mom(int(look), float(k), float(stop), 1 if kind == "mom" else -1)
+        all_t, oos, coins, months = [], [], {}, {}
+        for sym, bars, ind, cut in data:
+            for part, lo, hi in (("is", 0, cut), ("oos", cut, None)):
+                tr = trades_for_t(bars, ind, fn, 99, lo, hi, int(hold))
+                for t, r in tr:
+                    all_t.append(r)
+                    if part == "oos":
+                        oos.append(r)
+                    coins.setdefault(sym, []).append(r)
+                    m = datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m")
+                    months.setdefault(m, []).append(r)
+        st, so = stats(all_t), stats(oos)
+        trim = sorted(all_t)[:int(len(all_t) * 0.95)]
+        pos_coins = sum(1 for v in coins.values() if sum(v) > 0)
+        print(f"\n{cfg}: all {st['n']} tr {st['exp']:+.3f}R t={tstat(all_t):.2f} | "
+              f"OOS {so['n']} tr {so['exp']:+.3f}R t={tstat(oos):.2f} | "
+              f"win {st['win']*100:.0f}% | coins +{pos_coins}/{len(coins)} | "
+              f"w/o top5% {stats(trim)['exp']:+.3f}R")
+        print("   months: " + "  ".join(f"{m[2:]} {sum(v)/len(v):+.2f}({len(v)})"
+                                     for m, v in sorted(months.items())))
+
+
+def trades_for_t(bars, ind, fn, tp_r, lo, hi, hold):
+    """Like trades_for but returns (entry_time, R) pairs."""
+    out, n, i = [], len(bars) if hi is None else hi, lo
+    while i < n - 2:
+        sig = fn(bars, ind, i)
+        if not sig:
+            i += 1; continue
+        side, stop = sig
+        entry = bars[i + 1]["o"]
+        risk = (entry - stop) * side
+        if risk <= 0 or risk / entry < 0.001:
+            i += 1; continue
+        target = entry + side * tp_r * risk
+        exit_p, j = None, i + 1
+        for j in range(i + 1, min(len(bars), i + 1 + hold)):
+            b = bars[j]
+            if (b["l"] <= stop) if side == 1 else (b["h"] >= stop):
+                exit_p = min(stop, b["o"]) if side == 1 else max(stop, b["o"]); break
+            if (b["h"] >= target) if side == 1 else (b["l"] <= target):
+                exit_p = target; break
+        if exit_p is None:
+            exit_p = bars[j]["c"]
+        cost = (FEE_PER_SIDE + SLIPPAGE) * 2 * entry
+        out.append((bars[i]["t"], ((exit_p - entry) * side - cost) / risk))
+        i = j + 1
+    return out
+
+
+def tstat(rs):
+    if len(rs) < 2:
+        return 0.0
+    m = sum(rs) / len(rs)
+    sd = math.sqrt(sum((x - m) ** 2 for x in rs) / (len(rs) - 1)) or 1e-9
+    return m / sd * math.sqrt(len(rs))
 
 
 # ---------------------------------------------------------------- scan ----
@@ -638,6 +813,8 @@ def main():
     ap.add_argument("--slip", type=float, help="slippage per side in %%")
     ap.add_argument("--paper", action="store_true",
                     help="show signals even if the per-coin backtest is weak (paper-trade only)")
+    ap.add_argument("--sweep", action="store_true", help="parameter sweep with IS/OOS check")
+    ap.add_argument("--probe", nargs="*", help="stress-test configs kind:look:k:stop:hold")
     ap.add_argument("--only", nargs="*", help="only these strategies may give live picks")
     ap.add_argument("--synthetic", action="store_true", help="offline test with fake data")
     args = ap.parse_args()
@@ -667,6 +844,12 @@ def main():
                 print(f"  funding {sym}: unavailable ({e})", file=sys.stderr)
     else:
         CTX["btc"] = synthetic(seed=1)
+    if args.probe:
+        probe(symbols, data_fn, args.probe)
+        return
+    if args.sweep:
+        sweep(symbols, data_fn)
+        return
     if args.research:
         research(symbols, data_fn)
         return
