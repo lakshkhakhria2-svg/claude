@@ -67,12 +67,12 @@ def candles(symbol, res, days):
     return _candles(symbol, res, days)
 
 
-def _candles(symbol, res, days):
+def _candles(symbol, res, days, kind="trade"):
     """Return list of dicts t,o,h,l,c,v (oldest first)."""
     out, start, end = {}, int(time.time()) - days * 86400, int(time.time())
     frm = start
     while frm < end:
-        d = _get(f"{API}/api/charts/v1/trade/{symbol}/{res}?from={frm}&to={end}")
+        d = _get(f"{API}/api/charts/v1/{kind}/{symbol}/{res}?from={frm}&to={end}")
         cs = d.get("candles", [])
         if not cs:
             break
@@ -711,9 +711,10 @@ def trades_for_t(bars, ind, fn, tp_r, lo, hi, hold):
     return out
 
 
-def track(sym, side, entry, stop, tp1, tp2, since):
-    """One status line for an open position, from 1m candles since `since`."""
-    bars = _candles(sym, "1m", 1)
+def track(sym, side, entry, stop, tp1, tp2, since, kind="trade"):
+    """One status line for an open position, from 1m candles since `since`.
+    kind: trade (last price), mark or spot (index) -- match your stop trigger."""
+    bars = _candles(sym, "1m", 1, kind)
     bars = [b for b in bars if b["t"] >= since]
     if not bars:
         print(f"{sym} no data yet"); return
@@ -876,7 +877,12 @@ def main():
         CTX["btc"] = synthetic(seed=1)
     if args.track:
         a = args.track
-        track(a[0], a[1].lower(), *map(float, a[2:6]), int(a[6]))
+        for kind in ("trade", "mark", "spot"):
+            print(f"[{kind}] ", end="")
+            try:
+                track(a[0], a[1].lower(), *map(float, a[2:6]), int(a[6]), kind)
+            except Exception as e:
+                print(f"unavailable ({e})")
         return
     if args.probe:
         probe(symbols, data_fn, args.probe)
