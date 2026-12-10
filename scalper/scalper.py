@@ -735,6 +735,43 @@ def track(sym, side, entry, stop, tp1, tp2, since, kind="trade"):
           f"best {fmt(best)} worst {fmt(worst)}")
 
 
+def review(path):
+    """Grade logged setups: entry at signal bar + 15m, 2h limit, 1m trade prices.
+    Half off at TP1 (stop to entry), rest at TP2 / breakeven / time exit."""
+    tot = []
+    for line in open(path):
+        p = line.split()
+        sym, side, bar = p[1], p[2], p[3]
+        nums = [float(x.replace(",", "")) for x in (p[6], p[8])] + \
+               [float(x.replace(",", "")) for x in p[10].split("/")]
+        entry, stop, tp1, tp2 = nums
+        day = p[0][:10]
+        t0 = int(datetime.fromisoformat(f"{day}T{bar}:00+00:00").timestamp()) + 900
+        sg = 1 if side == "LONG" else -1
+        bars = [b for b in _candles(sym, "1m", 1) if t0 <= b["t"] < t0 + 7200]
+        risk, half, res, st = abs(entry - stop), False, None, stop
+        for b in bars:
+            if (b["l"] <= st) if sg == 1 else (b["h"] >= st):
+                res = 0.5 * 1 + 0.5 * 0 if half else -1.0
+                how = "TP1 then breakeven" if half else "STOP"
+                break
+            if not half and ((b["h"] >= tp1) if sg == 1 else (b["l"] <= tp1)):
+                half, st = True, entry
+            if (b["h"] >= tp2) if sg == 1 else (b["l"] <= tp2):
+                res, how = 0.5 * 1 + 0.5 * 2 if half else 2.0, "TP2"
+                break
+        if res is None:
+            last = bars[-1]["c"] if bars else entry
+            r = (last - entry) * sg / risk
+            res = 0.5 + 0.5 * r if half else r
+            how = ("TP1 then " if half else "") + f"time exit {fmt(last)}"
+        cost = (FEE_PER_SIDE + SLIPPAGE) * 2 * entry / risk
+        res -= cost
+        tot.append(res)
+        print(f"{sym:<11}{side:<6}{bar}  {how:<28}{res:+.2f}R")
+    print(f"Total {sum(tot):+.2f}R over {len(tot)} setups (after costs)")
+
+
 def tstat(rs):
     if len(rs) < 2:
         return 0.0
@@ -846,6 +883,7 @@ def main():
     ap.add_argument("--probe", nargs="*", help="stress-test configs kind:look:k:stop:hold")
     ap.add_argument("--track", nargs=7, metavar=("SYM", "SIDE", "ENTRY", "STOP", "TP1", "TP2", "SINCE_UNIX"),
                     help="status of an open position")
+    ap.add_argument("--review", help="grade a setups log file")
     ap.add_argument("--only", nargs="*", help="only these strategies may give live picks")
     ap.add_argument("--synthetic", action="store_true", help="offline test with fake data")
     args = ap.parse_args()
@@ -875,6 +913,9 @@ def main():
                 print(f"  funding {sym}: unavailable ({e})", file=sys.stderr)
     else:
         CTX["btc"] = synthetic(seed=1)
+    if args.review:
+        review(args.review)
+        return
     if args.track:
         a = args.track
         for kind in ("trade", "mark", "spot"):
