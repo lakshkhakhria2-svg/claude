@@ -39,11 +39,16 @@ def _get(url):
         return json.loads(r.read().decode())
 
 
+# Metals, ETFs and tokenized stocks: excluded, strategies were tested on crypto only
+NON_CRYPTO = {"PF_XAUUSD", "PF_XAUTUSD", "PF_XAGUSD", "PF_PAXGUSD", "PF_SOXLUSD",
+              "PF_TQQQUSD", "PF_SPYUSD", "PF_QQQUSD"}
+
+
 def top_perps(n):
     data = _get(f"{API}/derivatives/api/v3/tickers")
     perps = [t for t in data["tickers"]
              if t.get("symbol", "").startswith("PF_") and t.get("last")
-             and not t["symbol"].endswith("XUSD") and t["symbol"] != "PF_XAUUSD"]
+             and not t["symbol"].endswith("XUSD") and t["symbol"] not in NON_CRYPTO]
     perps.sort(key=lambda t: -float(t.get("volumeQuote") or 0))
     return [t["symbol"] for t in perps[:n]]
 
