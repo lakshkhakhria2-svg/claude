@@ -87,7 +87,7 @@ def _candles(symbol, res, days):
         frm = last + 1
     bars = [out[k] for k in sorted(out)]
     # drop the still-forming candle
-    step = {"15m": 900, "1h": 3600}[res]
+    step = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600}[res]
     if bars and bars[-1]["t"] + step > time.time():
         bars = bars[:-1]
     return bars
@@ -711,6 +711,29 @@ def trades_for_t(bars, ind, fn, tp_r, lo, hi, hold):
     return out
 
 
+def track(sym, side, entry, stop, tp1, tp2, since):
+    """One status line for an open position, from 1m candles since `since`."""
+    bars = _candles(sym, "1m", 1)
+    bars = [b for b in bars if b["t"] >= since]
+    if not bars:
+        print(f"{sym} no data yet"); return
+    sgn = 1 if side == "long" else -1
+    lo, hi, last = min(b["l"] for b in bars), max(b["h"] for b in bars), bars[-1]["c"]
+    best = hi if sgn == 1 else lo
+    worst = lo if sgn == 1 else hi
+    state = "OPEN"
+    for b in bars:   # first event in time order
+        if (b["l"] <= stop) if sgn == 1 else (b["h"] >= stop):
+            state = "STOPPED"; break
+        if (b["h"] >= tp2) if sgn == 1 else (b["l"] <= tp2):
+            state = "TP2"; break
+        if state != "TP1" and ((b["h"] >= tp1) if sgn == 1 else (b["l"] <= tp1)):
+            state = "TP1"
+    r = (last - entry) * sgn / abs(entry - stop)
+    print(f"{sym} {side.upper()} {state} last {fmt(last)} ({r:+.2f}R) "
+          f"best {fmt(best)} worst {fmt(worst)}")
+
+
 def tstat(rs):
     if len(rs) < 2:
         return 0.0
@@ -820,6 +843,8 @@ def main():
                     help="show signals even if the per-coin backtest is weak (paper-trade only)")
     ap.add_argument("--sweep", action="store_true", help="parameter sweep with IS/OOS check")
     ap.add_argument("--probe", nargs="*", help="stress-test configs kind:look:k:stop:hold")
+    ap.add_argument("--track", nargs=7, metavar=("SYM", "SIDE", "ENTRY", "STOP", "TP1", "TP2", "SINCE_UNIX"),
+                    help="status of an open position")
     ap.add_argument("--only", nargs="*", help="only these strategies may give live picks")
     ap.add_argument("--synthetic", action="store_true", help="offline test with fake data")
     args = ap.parse_args()
@@ -849,6 +874,10 @@ def main():
                 print(f"  funding {sym}: unavailable ({e})", file=sys.stderr)
     else:
         CTX["btc"] = synthetic(seed=1)
+    if args.track:
+        a = args.track
+        track(a[0], a[1].lower(), *map(float, a[2:6]), int(a[6]))
+        return
     if args.probe:
         probe(symbols, data_fn, args.probe)
         return
