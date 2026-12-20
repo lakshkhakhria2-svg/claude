@@ -1,0 +1,23 @@
+{
+  "name": "tier-video",
+  "private": true,
+  "scripts": {
+    "studio": "remotion studio",
+    "transcribe": "node scripts/transcribe.mjs",
+    "render": "remotion render TierVideo out/tier-video.mp4"
+  },
+  "dependencies": {
+    "@remotion/captions": "4.0.531",
+    "@remotion/cli": "4.0.531",
+    "@remotion/fonts": "^4.0.531",
+    "@remotion/install-whisper-cpp": "4.0.531",
+    "@remotion/media": "4.0.531",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "remotion": "4.0.531"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.4",
+    "typescript": "^7.1.2"
+  }
+}
