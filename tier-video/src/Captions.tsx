@@ -57,7 +57,10 @@ export const Captions: React.FC<{ captions: Caption[] }> = ({ captions }) => {
         const next = pages[index + 1] ?? null;
         const startFrame = Math.round((page.startMs / 1000) * fps);
         const endFrame = Math.round(
-          Math.min(next ? (next.startMs / 1000) * fps : Infinity, ((page.startMs + page.durationMs + 400) / 1000) * fps),
+          Math.min(
+            next ? (next.startMs / 1000) * fps : Infinity,
+            ((Math.max(...page.tokens.map((tk) => tk.toMs)) + 450) / 1000) * fps,
+          ),
         );
         if (endFrame - startFrame <= 0) return null;
         return (

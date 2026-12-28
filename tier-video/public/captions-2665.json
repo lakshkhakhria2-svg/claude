@@ -1,0 +1,213 @@
+[
+  {
+    "text": "What",
+    "startMs": 10,
+    "endMs": 408,
+    "timestampMs": 209,
+    "confidence": 1
+  },
+  {
+    "text": " do",
+    "startMs": 408,
+    "endMs": 607,
+    "timestampMs": 508,
+    "confidence": 1
+  },
+  {
+    "text": " you",
+    "startMs": 607,
+    "endMs": 906,
+    "timestampMs": 756,
+    "confidence": 1
+  },
+  {
+    "text": " use",
+    "startMs": 906,
+    "endMs": 1204,
+    "timestampMs": 1055,
+    "confidence": 1
+  },
+  {
+    "text": " to",
+    "startMs": 1204,
+    "endMs": 1403,
+    "timestampMs": 1304,
+    "confidence": 1
+  },
+  {
+    "text": " study?",
+    "startMs": 1403,
+    "endMs": 2000,
+    "timestampMs": 1702,
+    "confidence": 1,
+    "pageBreakAfter": true
+  },
+  {
+    "text": " Notes,",
+    "startMs": 2000,
+    "endMs": 2616,
+    "timestampMs": 2308,
+    "confidence": 1
+  },
+  {
+    "text": " highlighting.",
+    "startMs": 2616,
+    "endMs": 3950,
+    "timestampMs": 3283,
+    "confidence": 1,
+    "pageBreakAfter": true
+  },
+  {
+    "text": " That's",
+    "startMs": 4000,
+    "endMs": 4353,
+    "timestampMs": 4176,
+    "confidence": 1
+  },
+  {
+    "text": " what",
+    "startMs": 4353,
+    "endMs": 4588,
+    "timestampMs": 4471,
+    "confidence": 1
+  },
+  {
+    "text": " you",
+    "startMs": 4588,
+    "endMs": 4765,
+    "timestampMs": 4676,
+    "confidence": 1
+  },
+  {
+    "text": " use?",
+    "startMs": 4765,
+    "endMs": 5000,
+    "timestampMs": 4882,
+    "confidence": 1,
+    "pageBreakAfter": true
+  },
+  {
+    "text": " Checkmate.",
+    "startMs": 5100,
+    "endMs": 6000,
+    "timestampMs": 5550,
+    "confidence": 1,
+    "pageBreakAfter": true
+  },
+  {
+    "text": " What's",
+    "startMs": 8700,
+    "endMs": 9614,
+    "timestampMs": 9157,
+    "confidence": 1
+  },
+  {
+    "text": " this,",
+    "startMs": 9614,
+    "endMs": 10376,
+    "timestampMs": 9995,
+    "confidence": 1
+  },
+  {
+    "text": " Study",
+    "startMs": 10376,
+    "endMs": 11138,
+    "timestampMs": 10757,
+    "confidence": 1
+  },
+  {
+    "text": " Plan?",
+    "startMs": 11138,
+    "endMs": 11900,
+    "timestampMs": 11519,
+    "confidence": 1,
+    "pageBreakAfter": true
+  },
+  {
+    "text": " Checkmate.",
+    "startMs": 15260,
+    "endMs": 16080,
+    "timestampMs": 15670,
+    "confidence": 1,
+    "pageBreakAfter": true
+  },
+  {
+    "text": " How",
+    "startMs": 16120,
+    "endMs": 16270,
+    "timestampMs": 16195,
+    "confidence": 1
+  },
+  {
+    "text": " did",
+    "startMs": 16270,
+    "endMs": 16420,
+    "timestampMs": 16345,
+    "confidence": 1
+  },
+  {
+    "text": " you",
+    "startMs": 16420,
+    "endMs": 16570,
+    "timestampMs": 16495,
+    "confidence": 1
+  },
+  {
+    "text": " do",
+    "startMs": 16570,
+    "endMs": 16670,
+    "timestampMs": 16620,
+    "confidence": 1
+  },
+  {
+    "text": " that?",
+    "startMs": 16670,
+    "endMs": 16920,
+    "timestampMs": 16795,
+    "confidence": 1,
+    "pageBreakAfter": true
+  },
+  {
+    "text": " That's",
+    "startMs": 16970,
+    "endMs": 17313,
+    "timestampMs": 17142,
+    "confidence": 1
+  },
+  {
+    "text": " why",
+    "startMs": 17313,
+    "endMs": 17485,
+    "timestampMs": 17399,
+    "confidence": 1
+  },
+  {
+    "text": " you",
+    "startMs": 17485,
+    "endMs": 17656,
+    "timestampMs": 17571,
+    "confidence": 1
+  },
+  {
+    "text": " use",
+    "startMs": 17656,
+    "endMs": 17828,
+    "timestampMs": 17742,
+    "confidence": 1
+  },
+  {
+    "text": " Study",
+    "startMs": 17828,
+    "endMs": 18114,
+    "timestampMs": 17971,
+    "confidence": 1
+  },
+  {
+    "text": " Plan.",
+    "startMs": 18114,
+    "endMs": 18400,
+    "timestampMs": 18257,
+    "confidence": 1,
+    "pageBreakAfter": true
+  }
+]

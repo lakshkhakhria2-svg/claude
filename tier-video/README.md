@@ -1,8 +1,13 @@
-# Study Plan: revision methods tier list (Remotion)
+# Study Plan shorts (Remotion)
 
-A 1080×1920 short: the original phone clip with word-by-word subtitles and an animated S–F tier board.
+Two 1080×1920 compositions:
 
-- `public/video.mp4`: the clip, made upright at 30fps (not committed; copy your clip here)
+- `TierVideo`: revision methods tier list (IMG_2623) with word-by-word subtitles and an animated S–F board
+- `StudyPlanAd`: the chess skit (IMG_2665) with round banners, tier callbacks, checkmate slams, confetti, sound effects and an end card. Timings live in `src/ad/timeline.ts`, graphics in `src/ad/`
+
+- `public/video.mp4`, `public/video-2665.mp4`: the clips, made upright at 30fps (not committed; copy your clips here)
+- `public/captions-2665.json`: the skit's subtitles, retimed by hand to the real word onsets
+- `public/sfx/`: whoosh and impact, synthesised with ffmpeg
 - `public/captions.json`: Whisper word timings, with "Cramming" and "Summarising" corrected by hand
 - `src/tiers.ts`: each method, its tier and when it's named and ranked (edit this to re-rank or retime)
 - `src/TierBoard.tsx`: board, flying chips, verdict stamps, outro glow, "link in bio" card
@@ -13,4 +18,5 @@ npm install
 npm run transcribe   # optional: rebuilds captions.json, undoing the hand fixes (needs huggingface.co)
 npm run studio       # preview and tweak
 npm run render       # writes out/tier-video.mp4
+npx remotion render StudyPlanAd out/study-plan-ad.mp4
 ```
