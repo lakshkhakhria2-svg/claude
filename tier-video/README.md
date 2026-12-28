@@ -1,9 +1,10 @@
 # Study Plan shorts (Remotion)
 
-Two 1080×1920 compositions:
+Four 1080×1920 compositions:
 
 - `TierVideo`: revision methods tier list (IMG_2623) with word-by-word subtitles and an animated S–F board
 - `StudyPlanAd`: the chess skit (IMG_2665) with a hook opener, checkmate slams with a boom, a rematch banner, confetti and a Study Plan outro. Timings live in `src/ad/timeline.ts`, graphics in `src/ad/`
+- `ChristmasStory`, `NewYearStory`: motion-graphics stories (no footage) in `src/stories/`. Content stays between the story app's top and bottom UI
 
 - `public/video.mp4`, `public/video-2665.mp4`: the clips, made upright at 30fps (not committed; copy your clips here)
 - `public/captions-2665.json`: the skit's subtitles, retimed by hand to the real word onsets
@@ -19,4 +20,6 @@ npm run transcribe   # optional: rebuilds captions.json, undoing the hand fixes 
 npm run studio       # preview and tweak
 npm run render       # writes out/tier-video.mp4
 npx remotion render StudyPlanAd out/study-plan-ad.mp4
+npx remotion render ChristmasStory out/christmas-story.mp4
+npx remotion render NewYearStory out/new-year-story.mp4
 ```

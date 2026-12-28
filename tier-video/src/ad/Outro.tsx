@@ -1,12 +1,12 @@
 import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion';
 import { FONT_CAPTION } from '../fonts';
 
-const CORAL = '#FF5A5F';
-const NAVY = '#0E1024';
+export const CORAL = '#FF5A5F';
+export const NAVY = '#0E1024';
 const DAYS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 const clamp = { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' } as const;
 
-const LogoMark: React.FC<{ size: number }> = ({ size }) => (
+export const LogoMark: React.FC<{ size: number }> = ({ size }) => (
   <svg width={size} height={size} viewBox="0 0 100 100">
     <rect x="4" y="10" width="92" height="86" rx="22" fill={CORAL} />
     <rect x="4" y="10" width="92" height="26" rx="22" fill="#E0464B" />
