@@ -1246,151 +1246,123 @@
     "confidence": 0.931612
   },
   {
-    "text": " Now",
-    "startMs": 44190,
-    "endMs": 44300,
-    "timestampMs": 44440,
-    "confidence": 0.881101
-  },
-  {
-    "text": ",",
-    "startMs": 44300,
-    "endMs": 44430,
-    "timestampMs": 44980,
-    "confidence": 0.609239
-  },
-  {
-    "text": " checking",
-    "startMs": 44430,
-    "endMs": 45040,
-    "timestampMs": 45240,
-    "confidence": 0.880835
-  },
-  {
-    "text": ".",
-    "startMs": 45040,
-    "endMs": 45280,
-    "timestampMs": 45900,
-    "confidence": 0.780274
-  },
-  {
     "text": " Study",
-    "startMs": 45280,
-    "endMs": 45700,
-    "timestampMs": 46360,
-    "confidence": 0.977219
+    "startMs": 46060,
+    "endMs": 46308,
+    "timestampMs": 46184,
+    "confidence": 1
   },
   {
     "text": " plan",
-    "startMs": 45700,
-    "endMs": 46160,
-    "timestampMs": 46580,
-    "confidence": 0.515111
+    "startMs": 46308,
+    "endMs": 46506,
+    "timestampMs": 46407,
+    "confidence": 1
   },
   {
     "text": " offers",
-    "startMs": 46160,
-    "endMs": 46550,
-    "timestampMs": 47000,
-    "confidence": 0.99617
+    "startMs": 46506,
+    "endMs": 46803,
+    "timestampMs": 46654,
+    "confidence": 1
   },
   {
     "text": " both",
-    "startMs": 46550,
-    "endMs": 46900,
-    "timestampMs": 47280,
-    "confidence": 0.99731
+    "startMs": 46803,
+    "endMs": 47001,
+    "timestampMs": 46902,
+    "confidence": 1
   },
   {
     "text": " of",
-    "startMs": 46900,
-    "endMs": 47060,
-    "timestampMs": 47420,
-    "confidence": 0.808838
+    "startMs": 47001,
+    "endMs": 47100,
+    "timestampMs": 47050,
+    "confidence": 1
   },
   {
     "text": " the",
-    "startMs": 47060,
-    "endMs": 47340,
-    "timestampMs": 47560,
-    "confidence": 0.991771
+    "startMs": 47100,
+    "endMs": 47248,
+    "timestampMs": 47174,
+    "confidence": 1
   },
   {
     "text": " S",
-    "startMs": 47340,
-    "endMs": 47390,
-    "timestampMs": 47740,
-    "confidence": 0.967905
+    "startMs": 47248,
+    "endMs": 47298,
+    "timestampMs": 47273,
+    "confidence": 1
   },
   {
     "text": " tier",
-    "startMs": 47390,
-    "endMs": 47760,
-    "timestampMs": 47820,
-    "confidence": 0.972039
+    "startMs": 47298,
+    "endMs": 47496,
+    "timestampMs": 47397,
+    "confidence": 1
   },
   {
     "text": " methods",
-    "startMs": 47760,
-    "endMs": 48080,
-    "timestampMs": 48060,
-    "confidence": 0.92057
+    "startMs": 47496,
+    "endMs": 47842,
+    "timestampMs": 47669,
+    "confidence": 1
   },
   {
     "text": " and",
-    "startMs": 48080,
-    "endMs": 48230,
-    "timestampMs": 48400,
-    "confidence": 0.954161
+    "startMs": 47842,
+    "endMs": 47991,
+    "timestampMs": 47917,
+    "confidence": 1
   },
   {
     "text": " some",
-    "startMs": 48230,
-    "endMs": 48400,
-    "timestampMs": 48580,
-    "confidence": 0.972977
+    "startMs": 47991,
+    "endMs": 48189,
+    "timestampMs": 48090,
+    "confidence": 1
   },
   {
     "text": " of",
-    "startMs": 48400,
-    "endMs": 48510,
-    "timestampMs": 48660,
-    "confidence": 0.98322
+    "startMs": 48189,
+    "endMs": 48288,
+    "timestampMs": 48238,
+    "confidence": 1
   },
   {
     "text": " the",
-    "startMs": 48510,
-    "endMs": 48630,
-    "timestampMs": 48740,
-    "confidence": 0.991034
+    "startMs": 48288,
+    "endMs": 48436,
+    "timestampMs": 48362,
+    "confidence": 1
   },
   {
     "text": " A",
-    "startMs": 48630,
-    "endMs": 48670,
-    "timestampMs": 48880,
-    "confidence": 0.97199
+    "startMs": 48436,
+    "endMs": 48486,
+    "timestampMs": 48461,
+    "confidence": 1
   },
   {
     "text": " tier",
-    "startMs": 48670,
-    "endMs": 48840,
-    "timestampMs": 48960,
-    "confidence": 0.993026
+    "startMs": 48486,
+    "endMs": 48684,
+    "timestampMs": 48585,
+    "confidence": 1
   },
   {
     "text": " methods",
-    "startMs": 48840,
-    "endMs": 49170,
-    "timestampMs": 49240,
-    "confidence": 0.981551
+    "startMs": 48684,
+    "endMs": 49030,
+    "timestampMs": 48857,
+    "confidence": 1
   },
   {
     "text": ".",
-    "startMs": 49170,
-    "endMs": 49360,
-    "timestampMs": 49480,
-    "confidence": 0.976045
+    "startMs": 49030,
+    "endMs": 49080,
+    "timestampMs": 49055,
+    "confidence": 1
   },
   {
     "text": " Check",

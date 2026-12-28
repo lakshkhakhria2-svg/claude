@@ -3,6 +3,7 @@ import { AbsoluteFill, Sequence, interpolate, spring, useCurrentFrame, useVideoC
 import { createTikTokStyleCaptions } from '@remotion/captions';
 import type { Caption, TikTokPage } from '@remotion/captions';
 import { FONT_CAPTION } from '../fonts';
+import { mergeWordPieces } from '../jumpcut';
 
 const COMBINE_WITHIN_MS = 1100;
 const LINGER_MS = 350;
@@ -35,13 +36,13 @@ const Word: React.FC<{ text: string; fromMs: number; toMs: number; pageStartMs: 
   );
 };
 
-const Page: React.FC<{ page: TikTokPage }> = ({ page }) => {
+const Page: React.FC<{ page: TikTokPage; bottom: number }> = ({ page, bottom }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const enter = spring({ frame, fps, config: { damping: 16, stiffness: 200 } });
 
   return (
-    <AbsoluteFill style={{ justifyContent: 'flex-end', alignItems: 'center', paddingBottom: 360 }}>
+    <AbsoluteFill style={{ justifyContent: 'flex-end', alignItems: 'center', paddingBottom: bottom }}>
       <div
         style={{
           maxWidth: 940,
@@ -68,10 +69,10 @@ const Page: React.FC<{ page: TikTokPage }> = ({ page }) => {
   );
 };
 
-export const AdCaptions: React.FC<{ captions: Caption[] }> = ({ captions }) => {
+export const AdCaptions: React.FC<{ captions: Caption[]; bottom?: number }> = ({ captions, bottom = 360 }) => {
   const { fps } = useVideoConfig();
   const { pages } = useMemo(
-    () => createTikTokStyleCaptions({ captions, combineTokensWithinMilliseconds: COMBINE_WITHIN_MS }),
+    () => createTikTokStyleCaptions({ captions: mergeWordPieces(captions), combineTokensWithinMilliseconds: COMBINE_WITHIN_MS }),
     [captions],
   );
 
@@ -85,7 +86,7 @@ export const AdCaptions: React.FC<{ captions: Caption[] }> = ({ captions }) => {
         if (endFrame <= startFrame) return null;
         return (
           <Sequence key={index} from={startFrame} durationInFrames={endFrame - startFrame} layout="none">
-            <Page page={page} />
+            <Page page={page} bottom={bottom} />
           </Sequence>
         );
       })}
