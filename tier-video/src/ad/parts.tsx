@@ -1,7 +1,5 @@
 import { AbsoluteFill, interpolate, random, spring, useCurrentFrame, useVideoConfig } from 'remotion';
 import { FONT_BODY, FONT_DISPLAY } from '../fonts';
-import { tierColor } from '../tiers';
-import type { TierId } from '../tiers';
 
 const clamp = { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' } as const;
 
@@ -79,46 +77,6 @@ export const RoundBanner: React.FC<{ from: number; to: number; title: string; su
     </AbsoluteFill>
   );
 };
-
-export const TierTag: React.FC<{ label: string; tier: TierId; scale?: number }> = ({ label, tier, scale = 1 }) => (
-  <div
-    style={{
-      display: 'flex',
-      alignItems: 'stretch',
-      borderRadius: 16 * scale,
-      overflow: 'hidden',
-      boxShadow: '0 10px 26px rgba(0,0,0,0.5)',
-      border: `${4 * scale}px solid ${tierColor(tier)}`,
-    }}
-  >
-    <div
-      style={{
-        width: 92 * scale,
-        background: tierColor(tier),
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        fontFamily: FONT_DISPLAY,
-        fontSize: 64 * scale,
-        color: '#111',
-      }}
-    >
-      {tier}
-    </div>
-    <div
-      style={{
-        background: 'white',
-        color: '#111',
-        fontFamily: FONT_BODY,
-        fontWeight: 800,
-        fontSize: 44 * scale,
-        padding: `${14 * scale}px ${30 * scale}px`,
-      }}
-    >
-      {label}
-    </div>
-  </div>
-);
 
 export const SlamText: React.FC<{ at: number; text: string; color: string }> = ({ at, text, color }) => {
   const frame = useCurrentFrame();
